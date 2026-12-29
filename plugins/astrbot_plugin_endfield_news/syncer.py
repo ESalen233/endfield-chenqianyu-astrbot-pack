@@ -394,32 +394,120 @@ def fetch_official_calendar() -> list[dict[str, Any]]:
     return results
 
 
+_WBI_MIXIN_KEY_ENC_TAB = (
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+    27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+    37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+    22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+)
+
+
+def _get_bili_wbi_mixin_key() -> str:
+    try:
+        raw = _http_get("https://api.bilibili.com/x/web-interface/nav", timeout=10)
+        wbi = (json.loads(raw.decode("utf-8", errors="replace")).get("data") or {}).get("wbi_img") or {}
+        img_key = str(wbi.get("img_url") or "").rsplit("/", 1)[-1].split(".")[0]
+        sub_key = str(wbi.get("sub_url") or "").rsplit("/", 1)[-1].split(".")[0]
+        orig = img_key + sub_key
+        if len(orig) >= 64:
+            return "".join(orig[i] for i in _WBI_MIXIN_KEY_ENC_TAB)[:32]
+    except Exception:
+        pass
+    return ""
+
+
+def _sign_bili_wbi(params: dict[str, str], mixin_key: str) -> str:
+    signed = dict(params)
+    signed["wts"] = str(int(time.time()))
+    cleaned = {
+        k: re.sub(r"[!'()*]", "", str(v))
+        for k, v in sorted(signed.items())
+    }
+    query = urllib.parse.urlencode(cleaned)
+    w_rid = hashlib.md5((query + mixin_key).encode("utf-8")).hexdigest()
+    return f"{query}&w_rid={w_rid}"
+
+
+def _fetch_bili_space_page(
+    offset: str,
+    headers: dict[str, str],
+    mixin_key: str = "",
+) -> dict[str, Any]:
+    params: dict[str, str] = {
+        "host_mid": BILI_MID,
+        "features": "itemOpusStyle,listOnlyfans",
+    }
+    if offset:
+        params["offset"] = offset
+    if mixin_key:
+        qs = _sign_bili_wbi(params, mixin_key)
+    else:
+        qs = urllib.parse.urlencode(params)
+    url = f"https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?{qs}"
+    raw = _http_get(url, headers=headers, timeout=18)
+    return json.loads(raw.decode("utf-8", errors="replace"))
+
+
 def fetch_bili_dynamics(max_items: int = 15, max_pages: int = 3) -> list[dict[str, Any]]:
-    """Fetch official Bilibili dynamics from @明日方舟终末地, skipping lottery winner spam."""
+    """Fetch official Bilibili dynamics from @明日方舟终末地, skipping lottery winner spam.
+
+    Automatically falls back from cookie auth to WBI-signed / anonymous requests if a
+    stale cookie triggers an empty feed or -352 risk-control response.
+    """
     cookie = _load_bili_cookie()
-    headers = {
+    base_headers = {
         "Referer": f"https://space.bilibili.com/{BILI_MID}/dynamic",
         "Origin": "https://www.bilibili.com",
     }
+    cookie_headers = dict(base_headers)
     if cookie:
-        headers["Cookie"] = cookie
+        cookie_headers["Cookie"] = cookie
+
+    strategies: list[tuple[dict[str, str], bool]] = []
+    if cookie:
+        strategies.append((cookie_headers, False))
+        strategies.append((cookie_headers, True))
+    strategies.append((base_headers, True))
+    strategies.append((base_headers, False))
+
+    active_headers = base_headers
+    active_mixin = ""
+    first_res: dict[str, Any] | None = None
+    cached_mixin: str | None = None
+
+    for hdrs, use_wbi in strategies:
+        mixin = ""
+        if use_wbi:
+            if cached_mixin is None:
+                cached_mixin = _get_bili_wbi_mixin_key()
+            mixin = cached_mixin
+            if not mixin:
+                continue
+        try:
+            res = _fetch_bili_space_page("", hdrs, mixin_key=mixin)
+        except Exception:
+            continue
+        if res.get("code") == 0 and ((res.get("data") or {}).get("items")):
+            active_headers = hdrs
+            active_mixin = mixin
+            first_res = res
+            break
+
+    if not first_res:
+        return []
 
     collected: list[dict[str, Any]] = []
     offset = ""
-    for _ in range(max_pages):
-        url = (
-            f"https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space"
-            f"?host_mid={BILI_MID}&features=itemOpusStyle,listOnlyfans"
-        )
-        if offset:
-            url += f"&offset={urllib.parse.quote(offset)}"
-        try:
-            raw = _http_get(url, headers=headers, timeout=18)
-            res = json.loads(raw.decode("utf-8", errors="replace"))
-        except Exception:
-            break
-        if res.get("code") != 0:
-            break
+    for page_idx in range(max_pages):
+        if page_idx == 0:
+            res = first_res
+        else:
+            try:
+                res = _fetch_bili_space_page(offset, active_headers, mixin_key=active_mixin)
+            except Exception:
+                break
+            if res.get("code") != 0:
+                break
         data = res.get("data") or {}
         items = data.get("items") or []
         if not items:

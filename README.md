@@ -124,7 +124,7 @@ python scripts/import_to_astrbot.py \
 2. **创建知识库**：打开 **知识库** → 新建知识库，名称填 `终末地百科全书`，选择你的中文 Embedding 模型，分块参数建议：
    - 分块大小（`chunk_size`）：`480`
    - 重叠长度（`chunk_overlap`）：`60`
-3. **上传五卷文档**：将 [knowledge_base/](knowledge_base/) 下的 `01`～`05` 五个 `.md` 文件批量上传并等待索引完成（约 107 个语义块）。
+3. **上传五卷文档**：将 [knowledge_base/](knowledge_base/) 下的 `01`～`05` 五个 `.md` 文件批量上传并等待索引完成（约 108 个语义块）。
 4. **配置检索参数**：在 AstrBot **配置文件** 中绑定知识库：
    - `kb_names`: `["终末地百科全书"]`
    - `kb_agentic_mode`: `true`（强烈推荐，保护本地推理引擎 KV 缓存，日常对话不掉速）
