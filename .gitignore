@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.log
+*.db
+*.sqlite
+*.faiss
+.env
+cookies.txt
+.DS_Store
+Thumbs.db
+endfield_kb/

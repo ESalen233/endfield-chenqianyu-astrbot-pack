@@ -1,0 +1,5 @@
+name: astrbot_plugin_endfield_news
+desc: 终末地官号（B站 @明日方舟终末地 + 终末地官网公告与版本日历）每日自动增量采集、本地 Qwen4 视觉解析与群聊查文发图工具
+version: 1.0.0
+author: local-custom
+repo: ""

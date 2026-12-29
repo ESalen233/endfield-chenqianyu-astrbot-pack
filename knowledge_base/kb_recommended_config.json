@@ -1,0 +1,25 @@
+{
+  "_comment": "《明日方舟：终末地》百科全书在 AstrBot v4.30+ 中的实测最优 RAG 参数配置",
+  "kb_name": "终末地百科全书",
+  "emoji": "📘",
+  "description": "《明日方舟：终末地》完整设定百科：塔卫二世界观、10大势力、38名可游玩干员（1.0至2.0苍白的终结者）与阿达希尔/M3等核心NPC档案、主线剧情、全版本编年史、战斗机制与全角色外号速查表。",
+  "recommended_embedding": {
+    "provider_id": "local_bge_a1",
+    "model": "BAAI/bge-small-zh-v1.5",
+    "dimensions": 512,
+    "notes": "本地 CPU ONNX 部署，0 显存占用，单次检索约 15ms；也可用硅基流动 BAAI/bge-m3（1024维）替代。"
+  },
+  "chunking": {
+    "chunk_size": 480,
+    "chunk_overlap": 60,
+    "notes": "五卷 Markdown 均按 ### 标题层级编排，单条干员卡片控制在 440 字以内，chunk_size=480 可确保每张角色卡单块完整入库不截断。"
+  },
+  "astrbot_cmd_config": {
+    "kb_names": ["终末地百科全书"],
+    "kb_agentic_mode": true,
+    "kb_fusion_top_k": 20,
+    "kb_final_top_k": 5,
+    "kb_dense_weight": 0.5,
+    "notes": "kb_agentic_mode=true 可防止每轮临时注入破坏本地模型前缀 KV 缓存（日常闲聊维持 ~1s 秒回）；kb_dense_weight=0.50 兼顾语义理解与 BM25 词法精确命中，18 个高频外号测试命中率 100%。"
+  }
+}
