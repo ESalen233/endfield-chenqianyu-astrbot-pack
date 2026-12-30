@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""一键导入《明日方舟：终末地》陈千语人设卡 + 五卷百科全书知识库到 AstrBot（v4.30+）。
+"""一键导入《明日方舟：终末地》陈千语人设卡 + 六卷百科全书知识库到 AstrBot（v4.30+）。
 
 功能说明：
 1. 登录本地或远程 AstrBot Dashboard API；
 2. 读取 persona/陈千语-system-prompt.txt，自动创建或热更新「陈千语」人设卡；
 3. 创建（或重建）「终末地百科全书」知识库，按最优分块参数（chunk_size=480, chunk_overlap=60）
-   批量上传 knowledge_base/ 下的全部 5 卷 Markdown 百科并轮询等待索引完成；
+   批量上传 knowledge_base/ 下的全部 6 卷 Markdown（含卷六陈千语第一人称人际印象录）并轮询等待索引完成；
 4. 自动写入推荐的混合检索配置：
    - kb_names = ["终末地百科全书"]
    - kb_agentic_mode = True   （按需检索，保护本地引擎 KV 缓存不掉速）
@@ -43,12 +43,13 @@ KB_FILES = [
     "03_全干员完整档案_下_各大阵营与核心NPC.md",
     "04_主线剧情_全版本编年史与机制黑话.md",
     "05_全角色外号别称与社区黑话速查表.md",
+    "06_陈千语视角人际关系与主观印象录.md",
 ]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="一键导入陈千语人设卡与《终末地百科全书》五卷知识库到 AstrBot"
+        description="一键导入陈千语人设卡与《终末地百科全书》六卷知识库到 AstrBot"
     )
     parser.add_argument(
         "--base-url",
@@ -158,7 +159,7 @@ def import_knowledge_base(
                     json={"kb_id": kb_id, "doc_id": d["doc_id"]},
                     timeout=20,
                 )
-        print(f"[3/4] 复用已有知识库「{KB_NAME}」({kb_id})，准备更新 5 卷文档...")
+        print(f"[3/4] 复用已有知识库「{KB_NAME}」({kb_id})，准备更新 6 卷文档...")
     else:
         cr = session.post(
             f"{base_url}/api/kb/create",
@@ -166,7 +167,7 @@ def import_knowledge_base(
                 "kb_name": KB_NAME,
                 "description": (
                     "《明日方舟：终末地》完整设定百科：塔卫二世界观、10大势力、38名可游玩干员"
-                    "（1.0至2.0苍白的终结者）与阿达希尔/M3等核心NPC、主线剧情、版本编年史、机制与外号速查表。"
+                    "（1.0至2.0苍白的终结者）与阿达希尔/M3等核心NPC、主线剧情、版本编年史、机制外号与陈千语第一人称人际印象录。"
                 ),
                 "emoji": "📘",
                 "embedding_provider_id": embedding_id,
@@ -183,7 +184,7 @@ def import_knowledge_base(
                 f"创建知识库失败：{cr}\n请确认嵌入模型 ID '{embedding_id}' 已在 AstrBot 模型提供商中启用。"
             )
         kb_id = cr["data"]["kb_id"]
-        print(f"[3/4] 已创建知识库「{KB_NAME}」({kb_id})，开始上传 5 卷 Markdown...")
+        print(f"[3/4] 已创建知识库「{KB_NAME}」({kb_id})，开始上传 6 卷 Markdown...")
 
     handles = []
     files_payload = []

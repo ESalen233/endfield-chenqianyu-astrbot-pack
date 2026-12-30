@@ -19,16 +19,28 @@ from . import syncer
 _ENDFIELD_LORE_RE = re.compile(
     r"(?:终末地|zmd|塔卫二|四号谷地|武陵|宏山|帝江号|清波寨|裂地者|环塔|工团|铁誓军|塞什卡|寂语|众生长地|"
     r"再旅者|协议源石|息壤|枢壤仪|超域|侵蚀|锚点|大天使|零号委托|基石|丹青渡|雪凇幽梦|向渊行|寻遗散记|春晓时|甚大蘑境|苍白的终结者|"
-    r"男管|女管|管子|黑面煞|endmin|佩丽卡|佩佩|陈千语|小陈|傻龙|傻子龙|当当当|狼卫|洛茜|小红帽|狼妹|汤汤|大当家|汤陈一品|伊冯|涂鸦妹|"
+    r"男管|女管|管子|黑面煞|endmin|佩丽卡|佩佩|陈千语|小陈|傻龙|傻子龙|当当当|陈晖洁|陈迟迟|广建山|赤霄|"
+    r"狼卫|洛茜|小红帽|狼妹|汤汤|大当家|汤陈一品|伊冯|涂鸦妹|"
     r"秋栗|埃特拉|牢广|踩锅|锅姐|安塔尔|电光眼|萤石|卡契尔|莱万汀|42姐|\b42\b|史尔特尔|艾尔黛拉|小羊|艾雅法拉|"
     r"洁尔佩塔|洁哥|杰哥|安洁|骏卫|赫尔森|昼雪|提弗洛斯|提丰|小刻|刻俄柏|傻狗|"
-    r"庄方宜|大葱姐|小葱|庄管代|庄天师|李织烟|意诀|智诀|诀总|弭弗|弭队|红脸婆|黎风|大潘|潘远|扫福瑞|"
-    r"(?<!祭)祀|祀宝|入葱门|岁十三|明河|夜明河|梨诺|艾维文娜|噗切娜|睡神|阿列什|钓鱼佬|米米诺|"
+    r"庄方宜|大葱姐|小葱|庄管代|庄天师|李织烟|意诀|智诀|诀总|弭弗|弭队|红脸婆|黎风|大潘|潘远|扫福瑞|火锅老板|"
+    r"(?<!祭)祀|祀宝|入葱门|岁十三|明河|夜明河|梨诺|艾维文娜|噗切娜|睡神|剑尖面包|阿列什|钓鱼佬|米米诺|"
     r"余烬|别礼|战争王庭|素食食腐|冰大剑|卡缪|赛希|弧光|摩托妹|"
-    r"阿达希尔|前夫哥|男鬼|阿达西|聂菲斯|华法琳|华法林|ff0|\bm3\b|mon3tr|南契|白垩洲|破碎协议|源石弧|ENDFIELDV2|流浪地球|马丁|三头铁面公|安德烈|罗丹|阿莱克琉斯|"
+    r"阿达希尔|前夫哥|男鬼|阿达西|帕夏|聂菲斯|华法琳|华法林|ff0|\bm3\b|mon3tr|南契|金绒花|牛仔狐狸|电先锋|"
+    r"白垩洲|破碎协议|源石弧|ENDFIELDV2|流浪地球|马丁|三头铁面公|安德烈|小秦|罗丹|阿莱克琉斯|"
     r"破防|猛击|碎甲|碎冰|失衡|处决|猫头鹰|兔头|紫药|紫电|拉电线|搓产线|特许寻访|重构寻访)",
     re.IGNORECASE,
 )
+
+# 明确询问游戏数值/机制/攻略/卡池/客观词条时，走客观百科优先；否则在陈千语人格下默认走第一人称印象优先
+_ENDFIELD_OBJECTIVE_RE = re.compile(
+    r"(?:星级|几星|职业|属性|专武|专属武器|武器类型|武器池|技能|天赋|大招|战技|连携|倍率|词条|配队|阵容|攻略|强度|"
+    r"卡池|寻访|申领|复刻|上线时间|什么时候出|什么时候开|版本号|更新内容|编年史|兑换码|福利|声优|配音|中配|日配|\bcv\b|"
+    r"种族|英文名|生日|破防|猛击|碎甲|碎冰|失衡|处决|燃烧|导电|腐蚀|冻结|机制|基建|产线|中继器|客观介绍|官方设定|档案)",
+    re.IGNORECASE,
+)
+
+_VOL6_IMPRESSION_DOC = "06_陈千语视角人际关系与主观印象录.md"
 
 
 @register(
@@ -211,64 +223,135 @@ class EndfieldNewsPlugin(Star):
     @filter.on_llm_request()
     async def enrich_kb_tool_description(self, event: AstrMessageEvent, req):
         """1) 静态补全 astr_kb_search 描述与工具分工（不破坏 Strata KV 缓存）；
-        2) 当用户消息明确提及终末地角色/外号/黑话时，15ms 本地预取纯中文清洗后的百科片段，
-           防止低量化模型凭脑内记忆把 ff0/M3/42姐 等猜错，且完全不影响日常闲聊的 KV 缓存命中。"""
+        2) 当用户消息明确提及终末地角色/外号/黑话时，15-25ms 本地按需预取：
+           - 在「陈千语」人格下且未明确问游戏数值/攻略/客观设定时，优先召回卷六第一人称印象卡，
+             避免第三人称客观档案把角色带偏成“百科播报员”；
+           - 在非陈千语人格（如大肥鱼）下自动过滤卷六，防止第一人称记忆串台；
+           - 普通日常闲聊完全不触发，保持 Strata 99% KV 缓存秒回体验。"""
+        sys_prompt = str(getattr(req, "system_prompt", "") or "")
+        is_chenqianyu = ("陈千语" in sys_prompt) and ("你是「大肥鱼」" not in sys_prompt)
+
         func_tool = getattr(req, "func_tool", None)
         if func_tool is not None and hasattr(func_tool, "get_tool"):
             kb_tool = func_tool.get_tool("astr_kb_search")
             if kb_tool is not None:
                 kb_tool.description = (
-                    "查询本地《明日方舟：终末地》百科知识库（终末地百科全书，含《全角色外号别称与社区黑话速查表》，本地15ms极速检索）。"
-                    "当用户提到终末地世界观、塔卫二、十大阵营、全部36位干员与核心NPC的人设/种族/性格/经历、主线剧情、1.0-2.0版本史、战斗机制，"
+                    "查询本地《明日方舟：终末地》百科知识库（终末地百科全书，含《全角色外号别称与社区黑话速查表》与陈千语第一人称人际印象录，本地15ms极速检索）。"
+                    "当用户提到终末地世界观、塔卫二、十大阵营、全部38位干员与核心NPC的人设/人际/性格/经历、主线剧情、1.0-2.0版本史、战斗机制，"
                     "或者提到任何你不确定的角色外号/昵称/简称/本家代称/社区黑话"
                     "（例如 42/42姐、ff0、M3/Mon3tr、小羊、洁哥、钓鱼佬、大葱姐、小葱、战争王庭公主、冰大剑、牢广、踩锅侠、大当家、小红帽、狼妹、"
-                    "前夫哥、男鬼、阿达西、熊猫、扫福瑞、红脸婆、睡神、兔子、猫猫、小狗、佩佩、傻龙、管子、三头铁面公、猫头鹰、兔头、紫药等）时，"
+                    "前夫哥、男鬼、阿达西、熊猫、扫福瑞、红脸婆、睡神、兔子、猫猫、小狗、佩佩、傻龙、管子、三头铁面公、金绒花、猫头鹰、兔头、紫药等）时，"
                     "绝不要凭猜测说“不认识”或直接去联网搜索，必须第一时间直接用该外号或角色名作为关键词调用本工具核实！"
                     "普通日常闲聊无需调用；query 只传简短中文关键词（如外号本身）。"
-                    "回复用户时必须改写成自然纯简体中文口语，去掉知识库原文里的 ** 粗体符号与不必要的英文括号。"
+                    "回复用户时必须改写成自然纯简体中文口语，去掉知识库原文里的 ** 粗体符号与不必要的英文括号；"
+                    "在陈千语人格下聊起同伴或熟人时，请以第一人称当事人口吻聊关系与主观印象，不要像百科词条一样客观背诵。"
                 )
 
-        # 仅当本轮用户消息（去除前置身份标签后）命中终末地专词/外号时，才做按需 15ms 纯中文预取
+        # 仅当本轮用户消息（去除前置身份标签后）命中终末地专词/外号时，才做按需本地预取
         raw_msg = (getattr(event, "message_str", "") or getattr(req, "prompt", "") or "").strip()
         user_msg = re.sub(r"^\s*\[(?:管理员|主人|群友|朋友|已认证用户)[^\]]{0,40}\]\s*", "", raw_msg).strip()
         if not user_msg or not _ENDFIELD_LORE_RE.search(user_msg):
             return
         # 避免对纯官号日历/发图请求重复注入百科
         if any(k in user_msg for k in ("版本日历", "发海报", "发图", "前瞻直播", "官号动态")) and not any(
-            k in user_msg for k in ("是谁", "外号", "人设", "种族", "剧情", "机制")
+            k in user_msg for k in ("是谁", "外号", "人设", "种族", "剧情", "机制", "怎么样", "熟吗", "关系", "评价")
         ):
             return
         try:
             kb_mgr = getattr(self.context, "kb_manager", None)
             if kb_mgr is None:
                 return
-            # 拆出命中的多个人名/外号分别快速检索，避免单句问 2-3 个外号时互相挤出 Top-K
+            is_objective = bool(_ENDFIELD_OBJECTIVE_RE.search(user_msg))
+            prefer_first_person = is_chenqianyu and not is_objective
+
             hits = list(dict.fromkeys(m.group(0) for m in _ENDFIELD_LORE_RE.finditer(user_msg)))
             queries = [user_msg]
             if len(hits) >= 2:
                 queries = hits[:4]
+
             seen_ids: set[str] = set()
-            snippets: list[str] = []
-            for q in queries:
-                res = await kb_mgr.retrieve(
-                    query=q,
-                    kb_names=["终末地百科全书"],
-                    top_k_fusion=20,
-                    top_m_final=2 if len(queries) > 1 else 4,
-                    dense_weight=0.50,
-                )
-                for item in (res or {}).get("results", []):
+            impression_snippets: list[str] = []
+            objective_snippets: list[str] = []
+
+            def _vol6_matches_hits(raw_content: str, target_hits: list[str]) -> bool:
+                if not target_hits:
+                    return False
+                header_lines = "\n".join(
+                    line for line in raw_content.splitlines() if "陈千语眼里的人：" in line
+                ).lower()
+                if not header_lines:
+                    return False
+                return any(h.lower() in header_lines for h in target_hits if len(h) >= 2 or h in ("祀", "诀"))
+
+            def _collect(
+                items: list[dict],
+                target_imp: list[str],
+                target_obj: list[str],
+                target_hits: list[str],
+            ) -> None:
+                for item in items:
                     cid = str(item.get("chunk_id") or "")
                     if cid and cid in seen_ids:
                         continue
+                    doc_name = str(item.get("doc_name") or "")
+                    raw_content = str(item.get("content") or "")
+                    is_vol6 = (doc_name == _VOL6_IMPRESSION_DOC) or ("陈千语眼里的人：" in raw_content)
+                    if is_vol6 and not is_chenqianyu:
+                        continue
+                    if is_vol6 and not _vol6_matches_hits(raw_content, target_hits):
+                        continue
                     if cid:
                         seen_ids.add(cid)
-                    txt = self._clean_qq_markdown(str(item.get("content") or ""))
-                    # 去掉中文名后面附带的纯英文括号（如 （Laevatain）），减少英文词元干扰
-                    txt = re.sub(r"（[A-Za-z0-9\s/·\.\-]+）", "", txt)
-                    snippets.append(txt.strip())
-            if snippets:
-                joined = "\n\n".join(snippets[:5])
+                    txt = self._clean_qq_markdown(raw_content)
+                    txt = re.sub(r"（[A-Za-z0-9\s/·\.\-]+）", "", txt).strip()
+                    if not txt:
+                        continue
+                    if is_vol6:
+                        target_imp.append(txt)
+                    else:
+                        target_obj.append(txt)
+
+            for q in queries:
+                q_hits = [q] if len(queries) > 1 else hits
+                res = await kb_mgr.retrieve(
+                    query=q,
+                    kb_names=["终末地百科全书"],
+                    top_k_fusion=24,
+                    top_m_final=8 if prefer_first_person else (3 if len(queries) > 1 else 5),
+                    dense_weight=0.50,
+                )
+                q_imp: list[str] = []
+                q_obj: list[str] = []
+                _collect((res or {}).get("results", []), q_imp, q_obj, q_hits)
+
+                if prefer_first_person and not q_imp:
+                    res2 = await kb_mgr.retrieve(
+                        query=f"陈千语眼里的人 {q}",
+                        kb_names=["终末地百科全书"],
+                        top_k_fusion=24,
+                        top_m_final=5,
+                        dense_weight=0.50,
+                    )
+                    _collect((res2 or {}).get("results", []), q_imp, q_obj, q_hits)
+
+                impression_snippets.extend(q_imp[:2 if len(queries) > 1 else 3])
+                objective_snippets.extend(q_obj[:2 if len(queries) > 1 else 4])
+
+            if prefer_first_person and impression_snippets:
+                joined = "\n\n".join(impression_snippets[:4])
+                req.extra_user_content_parts.append(
+                    TextPart(
+                        text=(
+                            "【陈千语的个人记忆与熟人印象（请务必直接以“我/陈千语”第一人称当事人口吻自然回答："
+                            "先点明你和对方的关系，再用你直率、乐天、带点主观偏好的眼光聊聊印象与吐槽，顺嘴带出对方本名即可；"
+                            "不要像百科词条一样客观背诵履历，不要提星级/职业/技能数值/版本，不要用 ** 或多余英文）】\n"
+                            + joined
+                        )
+                    ).mark_as_temp()
+                )
+            elif objective_snippets or impression_snippets:
+                chosen = (objective_snippets[:4] + impression_snippets[:1]) if is_objective else (objective_snippets[:5])
+                joined = "\n\n".join(chosen)
                 req.extra_user_content_parts.append(
                     TextPart(
                         text=(

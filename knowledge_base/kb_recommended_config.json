@@ -2,7 +2,7 @@
   "_comment": "《明日方舟：终末地》百科全书在 AstrBot v4.30+ 中的实测最优 RAG 参数配置",
   "kb_name": "终末地百科全书",
   "emoji": "📘",
-  "description": "《明日方舟：终末地》完整设定百科：塔卫二世界观、10大势力、38名可游玩干员（1.0至2.0苍白的终结者）与阿达希尔/M3等核心NPC档案、主线剧情、全版本编年史、战斗机制与全角色外号速查表。",
+  "description": "《明日方舟：终末地》完整设定百科：塔卫二世界观、10大势力、38名可游玩干员（1.0至2.0苍白的终结者）与阿达希尔/M3等核心NPC档案、主线剧情、全版本编年史、战斗机制、全角色外号速查表与陈千语第一人称人际印象录。",
   "recommended_embedding": {
     "provider_id": "local_bge_a1",
     "model": "BAAI/bge-small-zh-v1.5",
@@ -12,7 +12,7 @@
   "chunking": {
     "chunk_size": 480,
     "chunk_overlap": 60,
-    "notes": "五卷 Markdown 均按 ### 标题层级编排，单条干员卡片控制在 440 字以内，chunk_size=480 可确保每张角色卡单块完整入库不截断。"
+    "notes": "六卷 Markdown 均按 ### 标题层级编排，单条角色卡片与陈千语第一人称印象卡均控制在 440 字以内，chunk_size=480 可确保每张卡片单块完整入库不截断。"
   },
   "astrbot_cmd_config": {
     "kb_names": ["终末地百科全书"],
