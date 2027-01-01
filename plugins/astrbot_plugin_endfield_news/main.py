@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
 import re
 from pathlib import Path
 
@@ -41,6 +42,21 @@ _ENDFIELD_OBJECTIVE_RE = re.compile(
 )
 
 _VOL6_IMPRESSION_DOC = "06_陈千语视角人际关系与主观印象录.md"
+
+# 拦截 AstrBot / 模型底层的原始技术报错外泄到 QQ 群聊（仅匹配开头，避免误伤群里正常讨论报错代码）
+_SYSTEM_ERROR_LEAK_RE = re.compile(
+    r"^\s*(?:"
+    r"Error occurred during AI execution\b|"
+    r"Error occurred while processing agent request\b|"
+    r"LLM\s*(?:响应错误|请求失败|request failed|response error)\s*[:：]|"
+    r"AstrBot\s*(?:请求失败|运行错误|错误)\s*[:：。]?|"
+    r"该会话来源的对话模型（提供商）的类型不正确\s*[:：]|"
+    r"The chat model \(provider\) for this session has an invalid type\s*[:：]|"
+    r"Error code:\s*\d{3}\b|"
+    r"(?:ConflictError|APIConnectionError|APITimeoutError|RateLimitError|InternalServerError|BadRequestError|AuthenticationError|PermissionDeniedError)\s*[:：]"
+    r")",
+    re.IGNORECASE,
+)
 
 
 @register(
@@ -337,30 +353,53 @@ class EndfieldNewsPlugin(Star):
                 impression_snippets.extend(q_imp[:2 if len(queries) > 1 else 3])
                 objective_snippets.extend(q_obj[:2 if len(queries) > 1 else 4])
 
+            # 收集会话历史中已出现过的终末地资料片段，避免重复注入；同时不加 mark_as_temp()，
+            # 保证严格 append-only 以兼容 Strata/Qwen4 混合线性注意力 checkpoint 缓存
+            existing_ctx_texts: list[str] = []
+            for _m in (getattr(req, "contexts", None) or []):
+                if not isinstance(_m, dict) or _m.get("role") != "user":
+                    continue
+                _c = _m.get("content")
+                if isinstance(_c, list):
+                    for _p in _c:
+                        if isinstance(_p, dict) and isinstance(_p.get("text"), str):
+                            if "【陈千语的个人记忆与熟人印象" in _p["text"] or "【终末地百科参考资料" in _p["text"]:
+                                existing_ctx_texts.append(_p["text"])
+                elif isinstance(_c, str) and ("【陈千语的个人记忆与熟人印象" in _c or "【终末地百科参考资料" in _c):
+                    existing_ctx_texts.append(_c)
+
+            def _not_seen_in_ctx(snippet: str) -> bool:
+                probe = snippet.strip()[:36]
+                return len(probe) < 10 or not any(probe in blk for blk in existing_ctx_texts)
+
             if prefer_first_person and impression_snippets:
-                joined = "\n\n".join(impression_snippets[:4])
-                req.extra_user_content_parts.append(
-                    TextPart(
-                        text=(
-                            "【陈千语的个人记忆与熟人印象（请务必直接以“我/陈千语”第一人称当事人口吻自然回答："
-                            "先点明你和对方的关系，再用你直率、乐天、带点主观偏好的眼光聊聊印象与吐槽，顺嘴带出对方本名即可；"
-                            "如果刚才已经聊过此人，绝不要重复上一轮说过的话，顺着追问换个角度接着聊；"
-                            "不要像百科词条一样客观背诵履历，不要提星级/职业/技能数值/版本，不要用 ** 或多余英文）】\n"
-                            + joined
+                fresh_imp = [s for s in impression_snippets[:4] if _not_seen_in_ctx(s)]
+                if fresh_imp:
+                    joined = "\n\n".join(fresh_imp)
+                    req.extra_user_content_parts.append(
+                        TextPart(
+                            text=(
+                                "【陈千语的个人记忆与熟人印象（请务必直接以“我/陈千语”第一人称当事人口吻自然回答："
+                                "先点明你和对方的关系，再用你直率、乐天、带点主观偏好的眼光聊聊印象与吐槽，顺嘴带出对方本名即可；"
+                                "如果刚才已经聊过此人，绝不要重复上一轮说过的话，顺着追问换个角度接着聊；"
+                                "不要像百科词条一样客观背诵履历，不要提星级/职业/技能数值/版本，不要用 ** 或多余英文）】\n"
+                                + joined
+                            )
                         )
-                    ).mark_as_temp()
-                )
+                    )
             elif objective_snippets or impression_snippets:
                 chosen = (objective_snippets[:4] + impression_snippets[:1]) if is_objective else (objective_snippets[:5])
-                joined = "\n\n".join(chosen)
-                req.extra_user_content_parts.append(
-                    TextPart(
-                        text=(
-                            "【终末地百科参考资料（仅供事实核对，请改写成自然纯简体中文口语回复，不要使用 ** 或多余英文）】\n"
-                            + joined
+                fresh_chosen = [s for s in chosen if _not_seen_in_ctx(s)]
+                if fresh_chosen:
+                    joined = "\n\n".join(fresh_chosen)
+                    req.extra_user_content_parts.append(
+                        TextPart(
+                            text=(
+                                "【终末地百科参考资料（仅供事实核对，请改写成自然纯简体中文口语回复，不要使用 ** 或多余英文）】\n"
+                                + joined
+                            )
                         )
-                    ).mark_as_temp()
-                )
+                    )
         except Exception as e:
             logger.debug(f"[endfield_news] 按需预取终末地百科跳过: {e}")
 
@@ -387,9 +426,52 @@ class EndfieldNewsPlugin(Star):
             if cleaned != raw:
                 resp.completion_text = cleaned
 
+    @staticmethod
+    def _is_group_system_error(event: AstrMessageEvent, text: str) -> bool:
+        """判断当前外发消息是否为准备发往群聊的底层系统/LLM 报错（私聊与 WebChat 保留排障提示）。"""
+        try:
+            if event.is_private_chat():
+                return False
+        except Exception:
+            pass
+        try:
+            if event.get_platform_name() == "webchat":
+                return False
+        except Exception:
+            pass
+        try:
+            if event.get_extra("_llm_error_message") or event.get_extra("_llm_error_code"):
+                return True
+        except Exception:
+            pass
+        return bool(text and _SYSTEM_ERROR_LEAK_RE.search(text))
+
+    @staticmethod
+    def _normalize_for_dedupe(text: str) -> str:
+        return re.sub(r"[\s，。！？、；：,.!?;:~～…\"'“”‘’「」()（）\-\n\r]+", "", text or "").lower()
+
+    @classmethod
+    def _is_duplicate_in_turn(cls, event: AstrMessageEvent, text: str) -> bool:
+        """拦截同一次工具循环内模型反复伴随 tool_calls 输出的高度重复回复（如连发 3-4 条几乎一样的文字）。"""
+        norm = cls._normalize_for_dedupe(text)
+        if len(norm) < 8:
+            return False
+        prev_list = event.get_extra("_endfield_turn_sent_norms")
+        if not isinstance(prev_list, list):
+            prev_list = []
+            event.set_extra("_endfield_turn_sent_norms", prev_list)
+        for prev in prev_list:
+            if norm == prev or difflib.SequenceMatcher(None, prev, norm).ratio() >= 0.72:
+                return True
+        prev_list.append(norm)
+        return False
+
     @filter.on_decorating_result()
     async def suppress_group_post_image_text(self, event: AstrMessageEvent):
-        """1) 群聊发完终末地原图且无额外文字追问时静默拦截；2) 清除回复里的 Markdown ** / ### 符号（兼容非流式 QQ 与流式 WebChat）。"""
+        """1) 群聊发完终末地原图且无额外文字追问时静默拦截；
+        2) 群聊静默拦截 AstrBot / 模型底层报错（如 409 Conflict / AI execution error），避免把报错发进群里；
+        3) 拦截同一轮工具循环内模型重复发出的相同/高度雷同文本（防止一次发 3-4 条重复消息）；
+        4) 清除回复里的 Markdown ** / ### 符号（兼容非流式 QQ 与流式 WebChat）。"""
         result = event.get_result()
         if event.get_extra("_endfield_group_silent_after_image"):
             if result is not None and getattr(result, "chain", None) is not None:
@@ -399,6 +481,25 @@ class EndfieldNewsPlugin(Star):
         if result is None:
             return
         if getattr(result, "chain", None):
+            joined_plain = "".join(
+                comp.text or "" for comp in result.chain if isinstance(comp, Plain)
+            ).strip()
+            if self._is_group_system_error(event, joined_plain):
+                logger.warning(
+                    f"[endfield_news] 群聊已静默拦截系统报错外泄: {joined_plain[:200]}"
+                )
+                result.chain.clear()
+                event.stop_event()
+                return
+            # 仅对纯文本（不含图片/语音/卡片）的同轮重复回复做去重拦截
+            has_media = any(not isinstance(comp, Plain) for comp in result.chain)
+            if not has_media and joined_plain and self._is_duplicate_in_turn(event, joined_plain):
+                logger.warning(
+                    f"[endfield_news] 已拦截同轮工具循环重复回复: {joined_plain[:120]}"
+                )
+                result.chain.clear()
+                event.stop_event()
+                return
             for comp in result.chain:
                 if isinstance(comp, Plain) and getattr(comp, "text", None):
                     comp.text = self._clean_qq_markdown(comp.text)
